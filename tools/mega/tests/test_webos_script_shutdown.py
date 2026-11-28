@@ -16,7 +16,9 @@ STUBS = r'''
 #include <map>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -52,6 +54,7 @@ struct CScriptInvocationManager {
   std::map<int,int> m_scriptPaths;
   std::shared_ptr<CLanguageInvokerThread> m_lastInvokerThread;
   std::map<int,Handler*> m_invocationHandlers;
+  std::vector<int> m_invokerPool;
   void Process() {}
   void Uninitialize();
   static CScriptInvocationManager& GetInstance() { static CScriptInvocationManager m; return m; }
@@ -62,13 +65,15 @@ struct PyElem {};
 struct PyList : std::vector<PyElem> { bool hadSomethingRemoved=false; void lock() {} void unlock() {} };
 struct Announcer { void RemoveAnnouncer(void*) {} };
 struct Messenger { bool IsProcessThread() { return false; } void ProcessMessages() {} };
+struct XBPython;
 struct CServiceBroker {
+ static XBPython& GetXBPython();
  static Announcer* GetAnnouncementManager() { static Announcer a; return &a; }
  static Messenger* GetAppMessenger() { static Messenger m; return &m; }
 };
 struct PyInterpreterState { int value; };
 using PyObject=int;
-struct PyThreadState { PyInterpreterState* interp=nullptr; PyObject* async_exc=nullptr; };
+struct PyThreadState { PyInterpreterState* interp=nullptr; PyObject* async_exc=nullptr; unsigned long thread_id=0; };
 using PyGILState_STATE = int;
 static PyInterpreterState mainInterp{0}, orphanInterp{1};
 static bool orphan=false, gilHeld=false;
@@ -86,7 +91,8 @@ void PyThreadState_Swap(PyThreadState*) {}
 void PyEval_RestoreThread(PyThreadState*) {}
 void PyEval_ReleaseThread(PyThreadState*) {}
 // Piers' stop() takes its own thread state for the async exception
-PyThreadState* PyThreadState_New(PyInterpreterState*) { return &fakeState; }
+static PyThreadState stopState;
+PyThreadState* PyThreadState_New(PyInterpreterState*) { return &stopState; }
 void PyThreadState_Clear(PyThreadState*) {}
 void PyThreadState_DeleteCurrent() {}
 static PyObject exception=1;
@@ -94,6 +100,7 @@ static PyObject* PyExc_SystemExit=&exception;
 static int injections=0;
 void Py_XDECREF(PyObject*) {}
 void Py_XINCREF(PyObject*) { ++injections; }
+int PyThreadState_SetAsyncExc(unsigned long, PyObject* e) { if (e) ++injections; return 1; }
 struct CSingleExit {
  CCriticalSection& c; CSingleExit(CCriticalSection& v):c(v) { c.unlock(); }
  ~CSingleExit() { c.lock(); }
@@ -101,6 +108,7 @@ struct CSingleExit {
 struct CPythonInvoker {
  CCriticalSection m_critical;
  bool m_stop=false, m_addon=false;
+ std::atomic<int> m_raisingExit{0};
  PyThreadState* m_threadState=&fakeState;
  std::string m_sourceFile="fixture.py";
  struct Event { bool Wait(std::chrono::milliseconds) { return false; } } m_stoppedEvent;
@@ -123,9 +131,18 @@ struct XBPython {
   int m_iDllScriptCounter=0;
   CCriticalSection m_critSection;
   PyList m_vecPyList;
+  bool m_scriptsClosed=false;
+  std::set<const void*> m_scriptsStarted;
+  std::atomic<bool> m_gilLost{false};
+  // Piers: true/false = fn's answer, the GIL stays held while it answers true
+  std::optional<bool> RunWithGil(const std::function<bool()>& fn) {
+    PyGILState_Ensure(); const bool keep=fn(); if (!keep) PyGILState_Release(0); return keep;
+  }
+  bool IsGilLost() const { return m_gilLost; }
   void Uninitialize();
   ~XBPython();
 };
+XBPython& CServiceBroker::GetXBPython() { static XBPython py; return py; }
 '''
 MAIN = r'''
 int main(int argc,char** argv) {
@@ -158,6 +175,8 @@ int main(int argc,char** argv) {
     orphan=mode=="orphan";
     { XBPython py;
       py.m_iDllScriptCounter=mode=="running"?1:0;
+      static int script;
+      if (mode=="running") py.m_scriptsStarted.insert(&script);
       py.Uninitialize();
       const bool unsafe=mode=="orphan" || mode=="running";
       if (py.m_skipFinalize!=unsafe || gilHeld!=unsafe) throw std::runtime_error("unsafe Python was not quarantined");
