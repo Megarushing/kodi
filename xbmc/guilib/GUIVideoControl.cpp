@@ -89,7 +89,8 @@ void CGUIVideoControl::Render()
 
     KODI::UTILS::COLOR::Color alpha =
         CServiceBroker::GetWinSystem()->GetGfxContext().MergeAlpha(0xFF000000) >> 24;
-    if (appPlayer->IsRenderingVideoLayer())
+    // The HDR composite also draws the video behind the GUI, so it needs the same hole.
+    if (appPlayer->IsRenderingVideoLayer() || CServiceBroker::GetWinSystem()->IsHdrComposite())
     {
       CRect old = CServiceBroker::GetWinSystem()->GetGfxContext().GetScissors();
       CRect region = GetRenderRegion();

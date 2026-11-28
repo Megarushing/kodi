@@ -3,7 +3,7 @@
 Megarushing's personal Kodi fork, for the bedroom NVIDIA Shield (Android 11, 32-bit userspace) and the LG webOS TVs (living room first).
 It installs next to the Play Store Kodi and does not replace it.
 
-- Base: upstream branch `Piers` (Kodi 22, at `da82c7a6bf` = 22.0rc1 + 464, 2026-10-29). Branch: `mega`.
+- Base: upstream branch `Piers` (Kodi 22, at `d1e767d536` = 22.0rc2 + 105, 2026-11-19). Branch: `mega`.
   Upstream updates: `git fetch upstream Piers` + `git merge upstream/Piers`.
 - The 21.x line (Omega base, last at `a3974cc749`) is kept as branch `mega21`. On 2026-10-30 every local commit was
   replayed one by one onto Piers (cherry-pick -x, original message kept). A commit that needed porting ends with a

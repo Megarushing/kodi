@@ -43,12 +43,14 @@ constexpr auto INVOKER_POOL_IDLE_EXPIRY = std::chrono::seconds(300);
 constexpr auto INVOKER_POOL_CLAIM_TIMEOUT = std::chrono::seconds(30);
 } // namespace
 
+using namespace std::chrono_literals;
+
 namespace
 {
-// how long Uninitialize() waits for scripts it asked to stop (upstream xbmc/xbmc#29954, all platforms)
-constexpr auto SCRIPT_STOP_TIMEOUT = std::chrono::seconds(5);
+// how long Uninitialize() waits for scripts it asked to stop
+constexpr auto SCRIPT_STOP_TIMEOUT = 5s;
 // and for those that stop() already gave 5 s and SystemExit
-constexpr auto SCRIPT_STOP_GRACE = std::chrono::seconds(1);
+constexpr auto SCRIPT_STOP_GRACE = 1s;
 } // namespace
 
 CScriptInvocationManager::~CScriptInvocationManager()

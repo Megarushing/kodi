@@ -130,7 +130,6 @@ private:
   bool m_scriptsClosed{false}; // no script starts once Uninitialize() counts them
   std::atomic<bool> m_gilLost{false}; // a GIL wait timed out, no more Python runs
 
-
   //Vector with list of threads used for running scripts
   PyList m_vecPyList;
   PlayerCallbackList m_vecPlayerCallbackList;
