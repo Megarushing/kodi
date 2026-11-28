@@ -57,7 +57,10 @@ struct Components {
     else return &powerHandling;
   }
 } components;
-struct WinSystem { Graphics& GetGfxContext() { return graphics; } } winSystem;
+struct WinSystem {
+  Graphics& GetGfxContext() { return graphics; }
+  bool IsHdrComposite() const { return false; }
+} winSystem;
 struct CServiceBroker {
   static Components& GetAppComponents() { return components; }
   static WinSystem* GetWinSystem() { return &winSystem; }
