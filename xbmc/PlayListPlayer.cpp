@@ -425,6 +425,8 @@ bool CPlayListPlayer::Play(int iSong,
       CServiceBroker::GetGUI()->GetWindowManager().SendThreadMessage(msg);
       Reset();
       m_iCurrentPlayList = Id::TYPE_NONE;
+      m_iFailedSongs = 0;
+      m_failedSongsStart = std::chrono::steady_clock::now();
       return false;
     }
   }
