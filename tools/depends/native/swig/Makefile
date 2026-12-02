@@ -2,7 +2,8 @@ include ../../Makefile.include SWIG-VERSION ../../download-files.include
 PREFIX=$(NATIVEPREFIX)
 PLATFORM=$(NATIVEPLATFORM)
 
-DEPS = ../../Makefile.include Makefile SWIG-VERSION ../../download-files.include
+DEPS = ../../Makefile.include Makefile SWIG-VERSION ../../download-files.include \
+       01-release-type-reference.patch
 
 LIBDYLIB=$(PLATFORM)/build/swig
 
@@ -12,6 +13,8 @@ all: .installed-$(PLATFORM)
 .configured-$(PLATFORM): $(DEPS) | $(TARBALLS_LOCATION)/$(ARCHIVE).$(HASH_TYPE)
 	rm -rf $(PLATFORM)/*; mkdir -p $(PLATFORM)/build
 	cd $(PLATFORM); $(ARCHIVE_TOOL) $(ARCHIVE_TOOL_FLAGS) $(TARBALLS_LOCATION)/$(ARCHIVE)
+	# LOCAL PATCH (megarushing): swig/swig@1a165547f6, see the patch header
+	cd $(PLATFORM); patch -p1 -i ../01-release-type-reference.patch
 	cd $(PLATFORM)/build; $(CMAKE_FOR_BUILD) $(CMAKE_OPTIONS) ..
 	touch $@
 

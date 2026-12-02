@@ -1,0 +1,124 @@
+LOCAL PATCH (megarushing): backport of swig/swig@1a165547f68ca57e4517332bfc620210b7a02561
+("[Python] Release the type reference held by a wrapper when it is freed"), Lib/python only,
+rebased onto 4.5.0. Without it every -builtin wrapper leaks one reference on its type, so a
+Python subclass of a binding class (e.g. a WindowXMLDialog subclass) and the script globals
+it holds are never freed: xbmc/xbmc#30869. Drop when the SWIG pin includes that commit.
+
+--- a/Lib/python/builtin.swg
++++ b/Lib/python/builtin.swg
+@@ -130,10 +130,12 @@
+ 
+ SWIGINTERN void
+ SwigPyStaticVar_dealloc(PyDescrObject *descr) {
++  PyTypeObject *tp = Py_TYPE((PyObject *)descr);
+   PyObject_GC_UnTrack(descr);
+   SWIG_Py_XDECREF((PyObject *)PyDescr_TYPE(descr));
+   SWIG_Py_XDECREF((PyObject *)PyDescr_NAME(descr));
+   PyObject_GC_Del(descr);
++  SWIG_PyType_DeallocRelease(tp);
+ }
+ 
+ SWIGINTERN PyObject *
+@@ -520,6 +522,7 @@
+ SWIGINTERN void
+ SwigPyBuiltin_destructor_closure(SwigPyWrapperFunction wrapper, const char *wrappername, PyObject *a) {
+   SwigPyObject *sobj;
++  PyTypeObject *tp = Py_TYPE(a);
+   sobj = (SwigPyObject *)a;
+   if (sobj->weakreflist != NULL)
+     PyObject_ClearWeakRefs(a);
+@@ -537,11 +540,12 @@
+     PyErr_Restore(type, value, traceback);
+     SWIG_Py_XDECREF(o);
+   }
+-  if (PyType_IS_GC(Py_TYPE(a))) {
++  if (PyType_IS_GC(tp)) {
+     PyObject_GC_Del(a);
+   } else {
+     PyObject_Free(a);
+   }
++  SWIG_PyType_DeallocRelease(tp);
+ }
+ 
+ #define SWIGPY_INQUIRY_CLOSURE(wrapper)			\
+--- a/Lib/python/pyhead.swg
++++ b/Lib/python/pyhead.swg
+@@ -70,6 +70,34 @@
+ # define SWIG_Py_XDECREF Py_XDECREF
+ #endif
+ 
++/* An instance of a heap type holds a reference on its type, which the tp_dealloc of the heap type must release after
++   freeing the instance. PyType_GenericAlloc() has always taken this reference, but PyObject_New() only takes it from
++   Python 3.8. This came from bpo-35810 and is described in "Changes in the C API" in What's New In Python 3.8 and in
++   the tp_dealloc documentation:
++     https://docs.python.org/3/whatsnew/3.8.html#changes-in-the-c-api
++     https://docs.python.org/3/c-api/typeobj.html#c.PyTypeObject.tp_dealloc
++   It is only released from Python 3.8, as before then subtype_dealloc() releases it for an instance of a Python
++   subclass. A stable ABI module built for an earlier Python can run on 3.8 or later, so it checks the version it runs on. */
++SWIGINTERN void
++SWIG_PyType_DeallocRelease(PyTypeObject *type) {
++#if defined(SWIG_HEAPTYPES) && defined(Py_LIMITED_API) && Py_LIMITED_API+0 < 0x03080000
++  static int holds_reference = -1;
++  if (holds_reference < 0) {
++    const char *version = Py_GetVersion();
++    const char *dot = strchr(version, '.');
++    int major = atoi(version);
++    int minor = dot ? atoi(dot + 1) : 0;
++    holds_reference = major > 3 || (major == 3 && minor >= 8);
++  }
++  if (holds_reference)
++    SWIG_Py_DECREF((PyObject *)type);
++#elif defined(SWIG_HEAPTYPES) && PY_VERSION_HEX >= 0x03080000
++  SWIG_Py_DECREF((PyObject *)type);
++#else
++  (void)type;
++#endif
++}
++
+ #if (PY_VERSION_HEX >= 0x030d00a6) && (!defined(Py_LIMITED_API) || Py_LIMITED_API+0 >= 0x030d00a6)
+ # define SWIG_PyType_GetFullyQualifiedName PyType_GetFullyQualifiedName
+ #else
+--- a/Lib/python/pyrun.swg
++++ b/Lib/python/pyrun.swg
+@@ -776,6 +776,7 @@
+ SwigPyObject_dealloc(PyObject *v)
+ {
+   SwigPyObject *sobj = (SwigPyObject *) v;
++  PyTypeObject *tp = Py_TYPE(v);
+   PyObject *next = sobj->next;
+   if (sobj->own == SWIG_POINTER_OWN) {
+     swig_type_info *ty = sobj->ty;
+@@ -827,6 +828,7 @@
+   SWIG_Py_XDECREF(next);
+   SWIG_Py_XDECREF(sobj->swigdict);
+   PyObject_Free(v);
++  SWIG_PyType_DeallocRelease(tp);
+ }
+ 
+ SWIGRUNTIME PyObject* 
+@@ -1150,11 +1152,13 @@
+ SWIGRUNTIME void
+ SwigPyPacked_dealloc(PyObject *v)
+ {
++  PyTypeObject *tp = Py_TYPE(v);
+   if (SwigPyPacked_Check(v)) {
+     SwigPyPacked *sobj = (SwigPyPacked *) v;
+     free(sobj->pack);
+   }
+   PyObject_Free(v);
++  SWIG_PyType_DeallocRelease(tp);
+ }
+ 
+ SWIGRUNTIME PyTypeObject*
+@@ -1282,8 +1286,10 @@
+       sobj->ty   = ty;
+       sobj->size = size;
+     } else {
+-      PyObject_Free((PyObject *)sobj);
++      sobj->pack = 0;
++      SWIG_Py_DECREF((PyObject *)sobj);
+       sobj = 0;
++      PyErr_NoMemory();
+     }
+   }
+   return (PyObject *) sobj;
