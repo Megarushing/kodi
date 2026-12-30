@@ -442,7 +442,8 @@ void CXBMCApp::onDestroy()
   unregisterReceiver(*this);
 
   UnregisterDisplayListener();
-  CServiceBroker::GetAnnouncementManager()->RemoveAnnouncer(this);
+  if (const auto announcementManager = CServiceBroker::GetAnnouncementManager())
+    announcementManager->RemoveAnnouncer(this);
 
   m_mediaSession.release();
 }
@@ -521,6 +522,11 @@ void CXBMCApp::Initialize()
 {
   CServiceBroker::GetAnnouncementManager()->AddAnnouncer(
       this, ANNOUNCEMENT::Input | ANNOUNCEMENT::Player | ANNOUNCEMENT::Info);
+
+  // Quit() can't post TMSG_QUIT before the messenger exists. Quit() sets the atomic m_exiting before
+  // it looks for the messenger, so at least one of both posts it (twice is harmless).
+  if (m_exiting)
+    CServiceBroker::GetAppMessenger()->PostMsg(TMSG_QUIT);
 }
 
 void CXBMCApp::Deinitialize()
@@ -547,7 +553,8 @@ bool CXBMCApp::Stop(int exitCode)
 
 void CXBMCApp::Quit()
 {
-  CLog::Log(LOGINFO, "XBMCApp: Stopping the application...");
+  // CLog may not be up
+  android_printf("XBMCApp: Stopping the application...");
 
   uint32_t msgId;
   switch (m_exitCode)
@@ -565,16 +572,19 @@ void CXBMCApp::Quit()
       msgId = TMSG_RESTARTAPP;
       break;
     default:
-      CLog::Log(LOGWARNING, "CXBMCApp::Stop : Unexpected exit code. Defaulting to QUIT.");
+      android_printf("CXBMCApp::%s: Unexpected exit code %d, defaulting to QUIT", __FUNCTION__,
+                     m_exitCode);
       msgId = TMSG_QUIT;
       break;
   }
 
   m_exiting = true; // enter stage two: android activity has finished. go on with stopping Kodi
-  CServiceBroker::GetAppMessenger()->PostMsg(msgId);
+  if (const auto messenger = CServiceBroker::GetAppMessenger())
+    messenger->PostMsg(msgId);
 
   // wait for the run thread to finish
-  m_thread.join();
+  if (m_thread.joinable())
+    m_thread.join();
 
   // Note: CLog no longer available here.
   android_printf("CXBMCApp::%s: Application stopped!", __FUNCTION__);
@@ -1747,7 +1757,8 @@ void CXBMCApp::onReceive(CJNIIntent intent)
     if (m_hdmiPlugged && m_aeReset)
     {
       android_printf("CXBMCApp::onReceive: Reset audio engine");
-      CServiceBroker::GetActiveAE()->DeviceChange();
+      if (IAE* ae = CServiceBroker::GetActiveAE())
+        ae->DeviceChange();
       m_aeReset = false;
     }
     if (m_hdmiPlugged && m_wakeUp)
@@ -2260,7 +2271,8 @@ void CXBMCApp::onDisplayAdded(int displayId)
 
 void CXBMCApp::onDisplayChanged(int displayId)
 {
-  CLog::Log(LOGDEBUG, "CXBMCApp::{}: id: {}", __FUNCTION__, displayId);
+  // CLog may not be up yet
+  android_printf("CXBMCApp::%s: id: %d", __FUNCTION__, displayId);
 
   if (!g_application.IsInitialized())
     // Display mode has been changed during app startup; we want to reset audio engine on next ACTION_HDMI_AUDIO_PLUG event
