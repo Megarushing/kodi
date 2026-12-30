@@ -55,6 +55,7 @@ struct CScriptInvocationManager {
   std::shared_ptr<CLanguageInvokerThread> m_lastInvokerThread;
   std::map<int,Handler*> m_invocationHandlers;
   std::vector<int> m_invokerPool;
+  int m_lastPluginHandle=-1;
   void Process() {}
   void Uninitialize();
   static CScriptInvocationManager& GetInstance() { static CScriptInvocationManager m; return m; }

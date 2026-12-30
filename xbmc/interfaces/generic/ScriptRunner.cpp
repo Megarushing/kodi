@@ -10,9 +10,7 @@
 
 #include "ServiceBroker.h"
 #include "URL.h"
-#ifdef TARGET_WEBOS
 #include "application/Application.h"
-#endif
 #include "dialogs/GUIDialogBusy.h"
 #include "dialogs/GUIDialogProgress.h"
 #include "guilib/GUIComponent.h"
@@ -149,25 +147,19 @@ bool CScriptRunner::WaitOnScriptResult(int scriptId,
   else
   {
     // wait for the script to finish or be cancelled
-    while (!IsCancelled() && CScriptInvocationManager::GetInstance().IsRunning(scriptId) &&
-           !m_scriptDone.Wait(20ms))
-    {
-#ifdef TARGET_WEBOS
-      if (g_application.m_bStop)
-        return false;
-#endif
-    }
+    while (!IsCancelled() && !g_application.IsStopping() &&
+           CScriptInvocationManager::GetInstance().IsRunning(scriptId) && !m_scriptDone.Wait(20ms))
+      ;
 
     // give the script 30 seconds to exit before we attempt to stop it
     XbmcThreads::EndTime<> timer(30s);
-    while (!timer.IsTimePast() && CScriptInvocationManager::GetInstance().IsRunning(scriptId) &&
-           !m_scriptDone.Wait(20ms))
-    {
-#ifdef TARGET_WEBOS
-      if (g_application.m_bStop)
-        return false;
-#endif
-    }
+    while (!timer.IsTimePast() && !g_application.IsStopping() &&
+           CScriptInvocationManager::GetInstance().IsRunning(scriptId) && !m_scriptDone.Wait(20ms))
+      ;
+
+    // when Kodi quits the job manager waits for this thread, so stop the script now
+    if (g_application.IsStopping() && CScriptInvocationManager::GetInstance().IsRunning(scriptId))
+      cancelled = true;
   }
 
 #ifdef TARGET_WEBOS

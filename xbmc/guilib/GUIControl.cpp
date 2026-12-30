@@ -447,7 +447,10 @@ void CGUIControl::SetEnabled(bool bEnable)
   {
     m_enabled = bEnable;
     if (IsDisabled() != wasDisabled)
+    {
       SetInvalid();
+      MarkDirtyRegion();
+    }
   }
 }
 

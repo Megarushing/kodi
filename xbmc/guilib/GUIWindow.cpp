@@ -611,7 +611,13 @@ bool CGUIWindow::OnMessage(CGUIMessage& message)
 {
   switch ( message.GetMessage() )
   {
-  case GUI_MSG_WINDOW_LOAD:
+    case GUI_MSG_REFRESH_TIMER:
+      // labels measure their text with the GUI scale that is set
+      CServiceBroker::GetWinSystem()->GetGfxContext().SetScalingResolution(m_coordsRes,
+                                                                           m_needsScaling);
+      break;
+
+    case GUI_MSG_WINDOW_LOAD:
     {
       Initialize();
       return true;
@@ -725,6 +731,7 @@ bool CGUIWindow::OnMessage(CGUIMessage& message)
     {
       if (message.GetPointer())
       {
+        std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
         CGUIControl *control = static_cast<CGUIControl*>(message.GetPointer());
         control->AllocResources();
         AddControl(control);
@@ -735,6 +742,7 @@ bool CGUIWindow::OnMessage(CGUIMessage& message)
     {
       if (message.GetPointer())
       {
+        std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
         CGUIControl *control = static_cast<CGUIControl*>(message.GetPointer());
         RemoveControl(control);
         control->FreeResources(true);

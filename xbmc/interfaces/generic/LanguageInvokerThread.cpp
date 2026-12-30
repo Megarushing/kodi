@@ -35,33 +35,72 @@ InvokerState CLanguageInvokerThread::GetState() const
   return m_invoker->GetState();
 }
 
+void CLanguageInvokerThread::SetReserved(bool reserved)
+{
+  bool shouldWake = false;
+  {
+    std::unique_lock<std::mutex> lck(m_mutex);
+    m_reserved = reserved;
+    if (!m_reserved && m_releasePending)
+    {
+      m_releasePending = false;
+      m_released = true;
+      m_bStop = true;
+      shouldWake = true;
+    }
+  }
+  if (shouldWake)
+    m_condition.notify_one();
+}
+
 void CLanguageInvokerThread::Release()
 {
-  m_bStop = true;
+  {
+    std::unique_lock<std::mutex> lck(m_mutex);
+    if (m_reserved)
+    {
+      m_releasePending = true;
+      return;
+    }
+    m_released = true;
+    m_bStop = true;
+  }
   m_condition.notify_one();
 }
 
 bool CLanguageInvokerThread::execute(const std::string &script, const std::vector<std::string> &arguments)
 {
   if (m_invoker == NULL || script.empty())
+  {
+    SetReserved(false);
     return false;
-
-  m_script = script;
-  m_args = arguments;
-  m_errorCapture = CLog::CurrentErrorCapture(); // LOCAL PATCH (megarushing)
+  }
 
   if (CThread::IsRunning())
   {
-    std::unique_lock<std::mutex> lck(m_mutex);
-    // LOCAL PATCH (megarushing): reset here, under the mutex. Process() holds it until it waits,
-    // so it has already checked the previous run's state. A Reset() before that check made
-    // Process() see "not done", drop m_reusable and exit, and the new run never started.
-    m_invoker->Reset();
-    m_restart = true;
+    {
+      std::unique_lock<std::mutex> lck(m_mutex);
+      m_script = script;
+      m_args = arguments;
+      m_errorCapture = CLog::CurrentErrorCapture(); // LOCAL PATCH (megarushing)
+      // LOCAL PATCH (megarushing): the state is reset here, under the mutex, for pooled invokers too.
+      // The caller reserved this thread, which Reuseable() only allows after Process() has checked
+      // the previous run's state, so Process() can not mistake this reset for a failed run.
+      m_invoker->Reset();
+      m_restart = true;
+    }
     m_condition.notify_one();
   }
   else
+  {
+    {
+      std::unique_lock<std::mutex> lck(m_mutex);
+      m_script = script;
+      m_args = arguments;
+      m_errorCapture = CLog::CurrentErrorCapture(); // LOCAL PATCH (megarushing)
+    }
     Create();
+  }
 
   //Todo wait until running
 
@@ -76,7 +115,13 @@ bool CLanguageInvokerThread::stop(bool wait)
   if (!CThread::IsRunning())
     return false;
 
-  Release();
+  {
+    std::unique_lock<std::mutex> lck(m_mutex);
+    m_releasePending = false;
+    m_released = true;
+    m_bStop = true;
+  }
+  m_condition.notify_one();
 
   bool result = true;
   if (m_invoker->GetState() < InvokerStateExecutionDone)
@@ -105,21 +150,46 @@ void CLanguageInvokerThread::Process()
   if (m_invoker == NULL)
     return;
 
-  std::unique_lock<std::mutex> lckdl(m_mutex);
-  do
+  while (true)
   {
-    m_restart = false;
-    CLog::JoinErrorCapture(m_errorCapture); // LOCAL PATCH (megarushing)
-    m_invoker->Execute(m_script, m_args);
-    CLog::JoinErrorCapture(nullptr);
-    m_errorCapture.reset();
+    std::string script;
+    std::vector<std::string> args;
+    std::shared_ptr<CLogErrorCapture> errorCapture; // LOCAL PATCH (megarushing)
+    {
+      std::unique_lock<std::mutex> lck(m_mutex);
+      if (m_bStop || m_released)
+        break;
 
+      script = m_script;
+      args = m_args;
+      errorCapture = std::move(m_errorCapture);
+      m_errorCapture.reset();
+    }
+
+    CLog::JoinErrorCapture(errorCapture); // LOCAL PATCH (megarushing)
+    m_invoker->Execute(script, args);
+    CLog::JoinErrorCapture(nullptr);
+    errorCapture.reset();
+
+    std::unique_lock<std::mutex> lck(m_mutex);
     if (m_invoker->GetState() != InvokerStateScriptDone)
       m_reusable = false;
 
-    m_condition.wait(lckdl, [this] { return m_bStop || m_restart || !m_reusable; });
+    m_reserved = false;
+    if (m_releasePending && !m_restart)
+    {
+      m_releasePending = false;
+      m_released = true;
+      m_bStop = true;
+    }
 
-  } while (m_reusable && !m_bStop);
+    m_condition.wait(lck, [this] { return m_bStop || m_released || m_restart || !m_reusable; });
+
+    if (m_bStop || m_released || !m_reusable || !m_restart)
+      break;
+
+    m_restart = false;
+  }
 }
 
 void CLanguageInvokerThread::OnExit()

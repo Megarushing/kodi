@@ -18,7 +18,7 @@ STUBS = r'''
 using namespace std::chrono_literals;
 static std::string mode;
 static int waits=0, stops=0, starts=0, properties=0, messages=0, resets=0;
-struct { bool m_bStop=false; } g_application;
+struct { bool m_bStop=false; bool IsStopping() const { return m_bStop; } } g_application;
 struct Event {
  bool Wait(std::chrono::milliseconds) {
    if (mode=="runner-normal") return true;
